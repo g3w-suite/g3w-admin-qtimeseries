@@ -19,7 +19,13 @@ class TestRequestHandler(SimpleHTTPRequestHandler):
         return super().translate_path(path)
 
 
-def before_all(context):
+def before_feature(context, feature):
+    if not any(
+        "browser" in scenario.effective_tags and scenario.should_run(context.config)
+        for scenario in feature.walk_scenarios()
+    ):
+        return
+
     browser_name = context.config.userdata.get("browser", "chromium")
     if browser_name not in {"chromium", "firefox", "webkit"}:
         raise ValueError(f"Unsupported browser: {browser_name}")
@@ -46,6 +52,8 @@ def before_all(context):
 
 
 def before_scenario(context, scenario):
+    if "browser" not in scenario.effective_tags:
+        return
     browser_context = context.browser.new_context(timezone_id="UTC")
     context.add_cleanup(browser_context.close)
     context.page = browser_context.new_page()
@@ -60,4 +68,5 @@ def before_scenario(context, scenario):
 
 
 def after_scenario(context, scenario):
-    assert not context.errors, "\n".join(context.errors)
+    if "browser" in scenario.effective_tags:
+        assert not context.errors, "\n".join(context.errors)

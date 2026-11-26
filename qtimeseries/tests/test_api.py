@@ -10,9 +10,16 @@ __author__ = 'lorenzetti@gis3w.it'
 __date__ = '2020-12-02'
 __copyright__ = 'Copyright 2015 - 2021, Gis3w'
 
+from django.apps import apps
 from django.urls import reverse
+from django.test import SimpleTestCase
 from qdjango.tests import test_api as qdjango_test_api
+from qgis.PyQt.QtCore import QDate, QDateTime, Qt
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
 from .base import QTimeSeriesBaseTest
+from qtimeseries.receivers import add_qtimeseries
 import json
 import datetime
 
@@ -69,6 +76,49 @@ class QTimeSeriesAPITestAPI(QTimeSeriesBaseTest):
 
 class QTimeSeriesVectorProjectTest(qdjango_test_api.QgisTemporalVectorProject):
     """Run the temporal vector integration tests in the plugin suite."""
+
+
+class QTimeSeriesDateSerializationTest(SimpleTestCase):
+    def test_existing_isoformat_is_preserved(self):
+        def existing(value):
+            return 'existing'
+
+        with patch.object(QDateTime, 'isoformat', existing):
+            apps.get_app_config('qtimeseries').ready()
+            self.assertIs(getattr(QDateTime, 'isoformat'), existing)
+
+    def test_qdatetime_compatibility(self):
+        for value, expected in (
+            ('1948-01-01T00:00:00.000Z', '1948-01-01T00:00:00Z'),
+            ('2022-08-15T18:40:00.123+02:00', '2022-08-15T18:40:00.123+02:00'),
+            ('1981-01-01T00:00:00.000', '1981-01-01T00:00:00'),
+        ):
+            with self.subTest(value=value):
+                dt = QDateTime.fromString(value, Qt.DateFormat.ISODateWithMs)
+                self.assertTrue(dt.isValid())
+                self.assertEqual(getattr(dt, 'isoformat')(), expected)
+
+    @patch('qtimeseries.receivers.get_qgis_layer')
+    def test_qt_dates_without_modifying_qt_classes(self, get_qgis_layer):
+        had_isoformat = (hasattr(QDate, 'isoformat'), hasattr(QDateTime, 'isoformat'))
+        layer = SimpleNamespace(temporal_properties=json.dumps({
+            'mode': 'FeatureDateTimeInstantFromField',
+            'field': 'date',
+        }))
+        qgis_layer = Mock()
+        get_qgis_layer.return_value = qgis_layer
+        for value, expected in (
+            (QDate(2024, 1, 2), '2024-01-02T00:00:00'),
+            (QDateTime.fromString('2024-01-02T03:04:05.123Z', Qt.DateFormat.ISODateWithMs),
+             '2024-01-02T03:04:05.123Z'),
+        ):
+            with self.subTest(value=value):
+                qgis_layer.minimumValue.return_value = value
+                qgis_layer.maximumValue.return_value = value
+                data = add_qtimeseries(None, layer=layer)['values']['qtimeseries']
+                self.assertEqual(data['start_date'], expected)
+                self.assertEqual(data['end_date'], expected)
+        self.assertEqual((hasattr(QDate, 'isoformat'), hasattr(QDateTime, 'isoformat')), had_isoformat)
 
 
 
