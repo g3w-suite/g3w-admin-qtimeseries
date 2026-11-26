@@ -1,0 +1,4 @@
+include README.md
+recursive-include qtimeseries/static *
+recursive-include qtimeseries/locale *
+prune qtimeseries/tests
