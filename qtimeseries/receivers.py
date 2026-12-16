@@ -134,8 +134,10 @@ def add_qtimeseries(sender, **kwargs):
     temporal_properties = json.loads(layer.temporal_properties) if has_temporal_properties else None
     qgs_maplayer = None
 
-    if not has_temporal_properties:
-        qgs_maplayer, temporal_properties = _get_qgis_start_end_temporal_properties(layer)
+    if temporal_properties is None:
+        qgs_maplayer, qgis_temporal_properties = _get_qgis_start_end_temporal_properties(layer)
+        if qgis_temporal_properties is not None:
+            temporal_properties = qgis_temporal_properties
 
     if has_temporal_properties or temporal_properties is not None:
         data['values']['qtimeseries'] = temporal_properties

@@ -122,16 +122,21 @@ class QTimeSeriesDateSerializationTest(SimpleTestCase):
     @patch('qtimeseries.receivers.get_qgis_layer')
     def test_explicit_null_temporal_properties_are_preserved(self, get_qgis_layer):
         layer = SimpleNamespace(temporal_properties='null', layer_type='ogr')
+        qgis_layer = Mock()
+        temporal_properties = Mock()
+        temporal_properties.isActive.return_value = False
+        qgis_layer.temporalProperties.return_value = temporal_properties
+        get_qgis_layer.return_value = qgis_layer
 
         values = add_qtimeseries(None, layer=layer)['values']
 
         self.assertIn('qtimeseries', values)
         self.assertIsNone(values['qtimeseries'])
-        get_qgis_layer.assert_not_called()
+        get_qgis_layer.assert_called_once_with(layer)
 
     @patch('qtimeseries.receivers.get_qgis_layer')
     def test_start_end_properties_are_read_from_qgis_without_core_serialization(self, get_qgis_layer):
-        layer = SimpleNamespace(temporal_properties=None, layer_type='ogr')
+        layer = SimpleNamespace(temporal_properties='null', layer_type='ogr')
         qgis_layer = Mock()
         temporal_properties = Mock()
         temporal_properties.isActive.return_value = True
