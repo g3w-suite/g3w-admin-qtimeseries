@@ -120,6 +120,16 @@ class QTimeSeriesVectorProjectTest(qdjango_test_api.QgisTemporalVectorProject):
 
 class QTimeSeriesDateSerializationTest(SimpleTestCase):
     @patch('qtimeseries.receivers.get_qgis_layer')
+    def test_explicit_null_temporal_properties_are_preserved(self, get_qgis_layer):
+        layer = SimpleNamespace(temporal_properties='null', layer_type='ogr')
+
+        values = add_qtimeseries(None, layer=layer)['values']
+
+        self.assertIn('qtimeseries', values)
+        self.assertIsNone(values['qtimeseries'])
+        get_qgis_layer.assert_not_called()
+
+    @patch('qtimeseries.receivers.get_qgis_layer')
     def test_start_end_properties_are_read_from_qgis_without_core_serialization(self, get_qgis_layer):
         layer = SimpleNamespace(temporal_properties=None, layer_type='ogr')
         qgis_layer = Mock()
@@ -176,7 +186,7 @@ class QTimeSeriesDateSerializationTest(SimpleTestCase):
         for value, expected in (
             (QDate(2024, 1, 2), '2024-01-02T00:00:00'),
             (QDateTime.fromString('2024-01-02T03:04:05.123Z', Qt.DateFormat.ISODateWithMs),
-             '2024-01-02T03:04:05.123Z'),
+             '2024-01-02T03:04:05.123000+00:00'),
         ):
             with self.subTest(value=value):
                 qgis_layer.minimumValue.return_value = value
