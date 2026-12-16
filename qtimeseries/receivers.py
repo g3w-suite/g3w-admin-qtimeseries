@@ -97,32 +97,47 @@ def add_qtimeseries(sender, **kwargs):
         qgs_maplayer = get_qgis_layer(kwargs['layer'])
         data['values']['qtimeseries'] = json.loads(kwargs['layer'].temporal_properties)
 
-        if data['values']['qtimeseries'] and data['values']['qtimeseries']['mode'] == 'FeatureDateTimeInstantFromField':
+        if data['values']['qtimeseries'] and data['values']['qtimeseries']['mode'] in (
+                'FeatureDateTimeInstantFromField',
+                'FeatureDateTimeStartAndEndFromFields'):
 
             # Add start_date end end_date:
-            findex = qgs_maplayer.dataProvider().fieldNameIndex(data['values']['qtimeseries']['field'])
+            if data['values']['qtimeseries']['mode'] == 'FeatureDateTimeInstantFromField':
+                start_field = end_field = data['values']['qtimeseries']['field']
+            else:
+                start_field = data['values']['qtimeseries']['start_field']
+                end_field = data['values']['qtimeseries']['end_field']
 
-            data['values']['qtimeseries']['start_date'] = qgs_maplayer.minimumValue(findex)
-            data['values']['qtimeseries']['end_date'] = qgs_maplayer.maximumValue(findex)
-            if isinstance(data['values']['qtimeseries']['start_date'], QDate) or isinstance(data['values']['qtimeseries']['start_date'],
-                                                                                 QDateTime):
-                isdate = isinstance(data['values']['qtimeseries']['start_date'], QDate)
-                date_format = Qt.DateFormat.ISODate if isdate else Qt.DateFormat.ISODateWithMs
-                data['values']['qtimeseries']['start_date'] = data['values']['qtimeseries']['start_date'].toString(date_format)
-                data['values']['qtimeseries']['end_date'] = data['values']['qtimeseries']['end_date'].toString(date_format)
+            fields = qgs_maplayer.fields()
+            data['values']['qtimeseries']['start_date'] = qgs_maplayer.minimumValue(
+                fields.indexFromName(start_field))
+            data['values']['qtimeseries']['end_date'] = qgs_maplayer.maximumValue(
+                fields.indexFromName(end_field))
+            bounds = (
+                data['values']['qtimeseries']['start_date'],
+                data['values']['qtimeseries']['end_date'],
+            )
+            if any(value is None or (
+                    isinstance(value, (QDate, QDateTime)) and value.isNull())
+                   for value in bounds):
+                del data['values']['qtimeseries']
+            else:
+                for key in ('start_date', 'end_date'):
+                    value = data['values']['qtimeseries'][key]
+                    if isinstance(value, QDate):
+                        value = datetime.fromisoformat(
+                            value.toString(Qt.DateFormat.ISODate)
+                        ).isoformat()
+                    elif isinstance(value, QDateTime):
+                        value = datetime.fromisoformat(
+                            value.toString(Qt.DateFormat.ISODateWithMs)
+                        ).isoformat()
+                    data['values']['qtimeseries'][key] = value
 
-                # Rebuild as iso format date with minutes and seconds
-                if isdate:
-                    data['values']['qtimeseries']['start_date'] = datetime.fromisoformat(
-                        data['values']['qtimeseries']['start_date']
-                    ).isoformat()
-
-                    data['values']['qtimeseries']['end_date'] = datetime.fromisoformat(
-                        data['values']['qtimeseries']['end_date']
-                    ).isoformat()
-
-        if data['values']['qtimeseries'] and data['values']['qtimeseries']['mode'] in ('RasterTemporalRangeFromDataProvider',
-                                                                 'MeshTemporalRangeFromDataProvider'):
+        if data['values'].get('qtimeseries') and \
+                data['values']['qtimeseries']['mode'] in (
+                    'RasterTemporalRangeFromDataProvider',
+                    'MeshTemporalRangeFromDataProvider'):
 
             # If layer is a wms only for external
             if kwargs['layer'].layer_type != Layer.TYPES.wms or \
