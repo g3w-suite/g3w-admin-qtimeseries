@@ -21,8 +21,40 @@ from core.utils.qgisapi import get_qgis_layer
 from base.version import get_version
 
 from qgis.PyQt.QtCore import QDate, QDateTime, Qt
+from qgis.core import Qgis
 from datetime import datetime
 import json
+
+
+_VECTOR_LAYER_TYPES = (
+    Layer.TYPES.postgres,
+    Layer.TYPES.spatialite,
+    Layer.TYPES.wfs,
+    Layer.TYPES.ogr,
+    Layer.TYPES.delimitedtext,
+    Layer.TYPES.arcgisfeatureserver,
+    Layer.TYPES.mssql,
+    Layer.TYPES.virtual,
+    Layer.TYPES.oracle,
+)
+
+
+def _get_qgis_start_end_temporal_properties(layer):
+    if layer.layer_type not in _VECTOR_LAYER_TYPES:
+        return None, None
+
+    qgs_maplayer = get_qgis_layer(layer)
+    temporal_properties = qgs_maplayer.temporalProperties()
+    mode = temporal_properties.mode() if temporal_properties is not None else None
+    if temporal_properties is not None and temporal_properties.isActive() and \
+            isinstance(mode, Qgis.VectorTemporalMode) and \
+            mode == Qgis.VectorTemporalMode.FeatureDateTimeStartAndEndFromFields:
+        return qgs_maplayer, {
+            'mode': 'FeatureDateTimeStartAndEndFromFields',
+            'start_field': temporal_properties.startField(),
+            'end_field': temporal_properties.endField(),
+        }
+    return qgs_maplayer, None
 
 
 @receiver(initconfig_plugin_start)
@@ -44,6 +76,10 @@ def set_initconfig_value(sender, **kwargs):
 
         if pl.temporal_properties:
             if pl.layer_type != Layer.TYPES.wms or pl.external:
+                temporal_layers += 1
+        elif pl.layer_type != Layer.TYPES.wms:
+            _, qgis_temporal_properties = _get_qgis_start_end_temporal_properties(pl)
+            if qgis_temporal_properties:
                 temporal_layers += 1
 
     if temporal_layers == 0:
@@ -93,13 +129,21 @@ def add_qtimeseries(sender, **kwargs):
         'values': {},
     }
 
-    if kwargs['layer'].temporal_properties:
-        qgs_maplayer = get_qgis_layer(kwargs['layer'])
-        data['values']['qtimeseries'] = json.loads(kwargs['layer'].temporal_properties)
+    layer = kwargs['layer']
+    temporal_properties = json.loads(layer.temporal_properties) if layer.temporal_properties else None
+    qgs_maplayer = None
+
+    if not temporal_properties or not temporal_properties.get('mode'):
+        qgs_maplayer, temporal_properties = _get_qgis_start_end_temporal_properties(layer)
+
+    if temporal_properties is not None:
+        data['values']['qtimeseries'] = temporal_properties
 
         if data['values']['qtimeseries'] and data['values']['qtimeseries']['mode'] in (
                 'FeatureDateTimeInstantFromField',
                 'FeatureDateTimeStartAndEndFromFields'):
+            if qgs_maplayer is None:
+                qgs_maplayer = get_qgis_layer(layer)
 
             # Add start_date end end_date:
             if data['values']['qtimeseries']['mode'] == 'FeatureDateTimeInstantFromField':
@@ -140,8 +184,8 @@ def add_qtimeseries(sender, **kwargs):
                     'MeshTemporalRangeFromDataProvider'):
 
             # If layer is a wms only for external
-            if kwargs['layer'].layer_type != Layer.TYPES.wms or \
-                    kwargs['layer'].layer_type == Layer.TYPES.wms and kwargs['layer'].external:
+            if layer.layer_type != Layer.TYPES.wms or \
+                    layer.layer_type == Layer.TYPES.wms and layer.external:
 
                 # Add start_date end end_date:
                 data['values']['qtimeseries']['start_date'] = data['values']['qtimeseries']['range'][0]

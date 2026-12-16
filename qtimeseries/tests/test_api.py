@@ -14,6 +14,7 @@ from django.apps import apps
 from django.urls import reverse
 from django.test import SimpleTestCase
 from qdjango.tests import test_api as qdjango_test_api
+from qgis.core import Qgis
 from qgis.PyQt.QtCore import QDate, QDateTime, Qt
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -76,6 +77,13 @@ class QTimeSeriesAPITestAPI(QTimeSeriesBaseTest):
 
         self.assertEqual(len(plugin['layers']), 0)
 
+        response = self._testApiCall(
+            'group-map-config',
+            args=[self.project_group.slug, 'qdjango',
+                  self.project_start_end_fields.instance.pk]
+        )
+        self.assertIn('qtimeseries', json.loads(response.content)['plugins'])
+
     def test_config_rest_client(self):
         """
         Test config API REST
@@ -111,6 +119,32 @@ class QTimeSeriesVectorProjectTest(qdjango_test_api.QgisTemporalVectorProject):
 
 
 class QTimeSeriesDateSerializationTest(SimpleTestCase):
+    @patch('qtimeseries.receivers.get_qgis_layer')
+    def test_start_end_properties_are_read_from_qgis_without_core_serialization(self, get_qgis_layer):
+        layer = SimpleNamespace(temporal_properties=None, layer_type='ogr')
+        qgis_layer = Mock()
+        temporal_properties = Mock()
+        temporal_properties.isActive.return_value = True
+        temporal_properties.mode.return_value = Qgis.VectorTemporalMode.FeatureDateTimeStartAndEndFromFields
+        temporal_properties.startField.return_value = 'start_time'
+        temporal_properties.endField.return_value = 'end_time'
+        qgis_layer.temporalProperties.return_value = temporal_properties
+        qgis_layer.fields.return_value.indexFromName.side_effect = {
+            'start_time': 0,
+            'end_time': 1,
+        }.__getitem__
+        qgis_layer.minimumValue.return_value = QDate(2020, 1, 1)
+        qgis_layer.maximumValue.return_value = QDate(2026, 5, 31)
+        get_qgis_layer.return_value = qgis_layer
+
+        qtimeseries = add_qtimeseries(None, layer=layer)['values']['qtimeseries']
+
+        self.assertEqual(qtimeseries['mode'], 'FeatureDateTimeStartAndEndFromFields')
+        self.assertEqual(qtimeseries['start_field'], 'start_time')
+        self.assertEqual(qtimeseries['end_field'], 'end_time')
+        self.assertEqual(qtimeseries['start_date'], '2020-01-01T00:00:00')
+        self.assertEqual(qtimeseries['end_date'], '2026-05-31T00:00:00')
+
     def test_existing_isoformat_is_preserved(self):
         def existing(value):
             return 'existing'
