@@ -54,7 +54,7 @@ def before_feature(context, feature):
 def before_scenario(context, scenario):
     if "browser" not in scenario.effective_tags:
         return
-    browser_context = context.browser.new_context(timezone_id="UTC")
+    browser_context = context.browser.new_context(timezone_id=context.config.userdata.get("timezone", "UTC"))
     context.add_cleanup(browser_context.close)
     context.page = browser_context.new_page()
     context.errors = []

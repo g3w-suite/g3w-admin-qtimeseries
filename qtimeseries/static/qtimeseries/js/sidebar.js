@@ -104,9 +104,9 @@ export default ({
             id      = "qtimeseries-step"
             class   = "form-control"
             type    = "number"
-            :min    = "range.min"
-            :max    = "range.max"
-            :step   = "step_multiplier"
+            min     = "1"
+            :max    = "max_steps"
+            step    = "1"
             :value  = "has_layers ? step : ''"
             @input  = "step = $event.target.value"
           />
@@ -132,6 +132,7 @@ export default ({
           <x-select
             v-if      = "has_layers"
             id        = "g3w-timeseries-select-unit"
+            ref       = "select-unit"
             :value    = "step_unit"
             @change   = "step_unit = $event.target.value"
           >
@@ -221,13 +222,14 @@ export default ({
       /** @TODO */
       start_date:       null,
       end_date:         null,
-      step_multiplier:  layers[0].options.stepunitmultiplier,
       /** @TODO */
       format:           'YYYY-MM-DD HH:mm:ss',
       min_date:         null,
       max_date:         null,
       step_units:       steps,
-      step_unit:        layers[0].options.stepunit,
+      step_unit:        layers[0].options.stepunitmultiplier > 1
+        ? `${layers[0].options.stepunitmultiplier}:${layers[0].options.stepunit}`
+        : layers[0].options.stepunit,
       range:            { value: 0, min: 0, max: 0 },
       current_layers:   layers.filter(layer => {
         const projectLayer = g3w.state.project.getLayerById(layer.id);
@@ -248,6 +250,12 @@ export default ({
       return this.current_layers.map(layer => String(layer.id));
     },
 
+    max_steps() {
+      return this.start_date && this.end_date
+        ? moment(this.end_date).diff(moment(this.start_date), this.get_step_unit(), true) / this.get_multiplier()
+        : 0;
+    },
+
     step_label() {
       return this.step_units.find(unit => unit.moment === this.step_unit)?.label;
     },
@@ -256,7 +264,7 @@ export default ({
      * @returns { boolean } whether dates are valid
      */
     validRangeDates() {
-      return this.validateStartDateEndDate() && moment(this.end_date).diff(moment(this.start_date), this.get_step_unit()) / this.get_multiplier() >= this.get_step();
+      return this.validateStartDateEndDate() && this.range.max > 0;
     },
 
   },
@@ -283,8 +291,9 @@ export default ({
     resetRangeInputData() {
       this.range.value = 0;
       this.range.max   = this.validateStartDateEndDate()
-        ? Number.parseInt(moment(this.end_date).diff(moment(this.start_date), this.get_step_unit()) / this.get_multiplier() * this.step_multiplier)
+        ? Math.max(0, Math.floor(this.max_steps / this.step))
         : 0;
+      this.current_date = this.start_date;
     },
 
     /**
@@ -309,7 +318,7 @@ export default ({
      * @returns { number }
      */
      get_step() {
-      return 1 * this.step * this.step_multiplier;
+      return 1 * this.step;
     },
 
     /**
@@ -354,16 +363,16 @@ export default ({
 
             const layers = ids.map(i => GUI.getMapLayerByLayerId(i)); // layers to update
             const offset = new Date(this.current_date).getTimezoneOffset();
-            const date   = moment(this.current_date).add(Math.abs(offset), 'minutes').toISOString();
-            const max    = moment(this.end_date).add(Math.abs(offset), 'minutes').toISOString(); // layer end date
-            let end      = moment(date).add(this.step * this.get_multiplier(), this.get_step_unit()).toISOString();
-
-            if (moment(end).isAfter(max)) {
-              end = max;
-            }
-
-            let done   = layers.length;
-            const info =  end ? `${date} - ${end}` : date;
+            const date   = moment(this.current_date).subtract(offset, 'minutes').toISOString();
+            const end_date = this.range.value === this.range.max && this.get_step() > 1
+              ? moment(this.end_date)
+              : moment(this.current_date).add((this.get_step() - 1) * this.get_multiplier(), this.get_step_unit());
+            const end = end_date.clone().subtract(new Date(end_date).getTimezoneOffset(), 'minutes').toISOString();
+            const single_date = !moment(end).isAfter(date);
+            let done = layers.length;
+            const info = single_date
+              ? moment(this.current_date).format(this.format)
+              : `${moment(this.current_date).format(this.format)} ≤ t ≤ ${end_date.format(this.format)}`;
 
             layers.forEach(layer => {
               layer.once('loadend', ()=> {
@@ -378,7 +387,7 @@ export default ({
                   reject();
                 }
               });
-              GUI.updateMapLayer(layer, { force: true, TIME: `${date}/${end}` }, { showSpinner: false });
+              GUI.updateMapLayer(layer, { force: true, TIME: single_date ? date : `${date}/${end}` }, { showSpinner: false });
             });
           })
         )
@@ -397,7 +406,7 @@ export default ({
      */
     async changeRangeStep(range) {
       this.range.value = 1 * range.value;
-      this.current_date = moment(this.start_date).add(this.range.value * this.get_multiplier(), this.get_step_unit());
+      this.current_date = moment(this.start_date).add(this.range.value * this.get_step() * this.get_multiplier(), this.get_step_unit());
       await this.getTimeLayer()
     },
 
@@ -428,13 +437,19 @@ export default ({
     async changeEndDateTime(datetime) {
       this.end_date = datetime;
       this.resetRangeInputData();
+      if (this.validateStartDateEndDate()) {
+        await this.getTimeLayer();
+      } else {
+        this.resetTimeLayer();
+      }
     },
 
     /**
      * @returns { boolean }
      */
     validateStartDateEndDate() {
-      return this.start_date && this.end_date ? moment(this.start_date).isValid() && moment(this.end_date).isValid() : false;
+      return !!(this.start_date && this.end_date && moment(this.start_date).isValid() &&
+        moment(this.end_date).isValid() && Number(this.step) > 0 && this.step <= this.max_steps);
     },
 
     /**
@@ -468,7 +483,7 @@ export default ({
           return;
         }
         try {
-          this.range.value += status * this.step;
+          this.range.value += status;
           if (this.range.value > this.range.max || this.range.value < 0) {
             this.resetRangeInputData();
             this.pause();
@@ -504,7 +519,7 @@ export default ({
      * @param direction
      */
     stepBackwardForward(direction) {
-      this.range.value = this.range.value + (1 === direction ? 1 : -1) * this.get_step();
+      this.range.value += direction;
       this.setCurrentDateTime(direction);
       this.getTimeLayer()
     },
@@ -517,7 +532,7 @@ export default ({
     fastBackwardForward(direction) {
       if (1 === direction) {
         this.range.value  = this.range.max;
-        this.current_date = this.end_date;
+        this.current_date = moment(this.start_date).add(this.range.value * this.get_step() * this.get_multiplier(), this.get_step_unit());
       } else {
         this.range.value  = this.range.min;
         this.current_date = this.start_date;
@@ -526,6 +541,7 @@ export default ({
     },
 
     syncSelectedLayers() {
+      this.$refs['select-unit']?.trigger?.setAttribute('aria-label', this.$t('plugins.qtimeseries.stepsunit.label'));
       const select = this.$refs['select-layers'];
       if (!select?.container) { return; }
       select.trigger.setAttribute('aria-labelledby', 'qtimeseries-layer-label');
@@ -579,14 +595,22 @@ export default ({
      * @since v3.5 add step watch
      */
     step() {
-      this.getTimeLayer();
+      this.resetRangeInputData();
+      if (this.validateStartDateEndDate()) {
+        this.getTimeLayer();
+      } else {
+        this.resetTimeLayer();
+      }
     },
 
     /**
      * Handler when current step unit is change
      */
     step_unit(step_unit) {
-      this.current_layers.forEach(l => l.options.stepunit = step_unit);
+      this.current_layers.forEach(l => {
+        l.options.stepunit = step_unit;
+        l.options.stepunitmultiplier = 1;
+      });
       this.init();
     },
 
@@ -676,6 +700,7 @@ fieldset:disabled #qtimeseries-range::-moz-range-thumb { opacity: 0; }
   margin: 2px;
 }
 
+#g3w-timeseries-select-unit,
 #qtimeseries-panel-form .triangle,
 #qtimeseries-panel-form .fa-calendar-alt {
   color: #000;
