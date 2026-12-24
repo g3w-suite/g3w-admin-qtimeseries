@@ -42,12 +42,12 @@ class QTimeSeriesAPITestAPI(QTimeSeriesBaseTest):
         def visible(time):
             response = self.client.get(url, {
                 'SERVICE': 'WMS', 'REQUEST': 'GetMap', 'VERSION': '1.3.0',
-                'LAYERS': layer.name(), 'STYLES': '', 'CRS': 'EPSG:3857',
+                'LAYERS': layer.id(), 'STYLES': '', 'CRS': 'EPSG:3857',
                 'BBOX': '1381092,5136430,1401092,5156430',
                 'WIDTH': '64', 'HEIGHT': '64', 'FORMAT': 'image/png',
                 'TRANSPARENT': 'TRUE', 'TIME': time,
             })
-            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.status_code, 200, response.content[:1000])
             image = QImage.fromData(response.content)
             self.assertFalse(image.isNull())
             return any(image.pixelColor(x, y).alpha() for x in range(64) for y in range(64))
